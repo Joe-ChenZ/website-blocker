@@ -1,0 +1,6 @@
+[Unit]
+Description=Chess site blocker
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/bin/chessguard.py
