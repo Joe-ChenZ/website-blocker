@@ -48,6 +48,25 @@ sudo systemctl daemon-reload
 sudo systemctl restart chessguard.timer
 ```
 
+## Unlock for a while
+
+Allow the sites for a number of minutes, here 30:
+
+```bash
+sudo chessguard.py unlock 30
+```
+
+They're blocked again on the first timer run after the time is up, usually within a minute or two. To block them sooner:
+
+```bash
+sudo chessguard.py lock
+```
+
+- Running `unlock` again starts over from now, it doesn't add to the time left.
+- The most you can unlock at once is 1440 minutes (24 hours).
+- A reboot ends the unlock.
+- `lock` doesn't override the daily window.
+
 ## Check that it works
 
 ```bash

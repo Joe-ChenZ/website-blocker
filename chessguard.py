@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """chessguard: block chess sites in /etc/hosts outside an allowed time window."""
+import argparse
 import configparser
 import os
+import sys
 import tempfile
+import time
 from datetime import datetime
 
 HOSTS_PATH = "/etc/hosts"
 CONF_PATH = "/etc/chessguard.conf"
+UNLOCK_PATH = "/run/chessguard.unlock"  # /run is cleared on reboot, which re-locks
+MAX_UNLOCK_MINUTES = 24 * 60
 BEGIN = "# BEGIN chessguard"
 END = "# END chessguard"
 
@@ -85,10 +90,36 @@ def write_atomically(path, content):
         raise
 
 
-def main():
+def unlocked_until():
+    """Return the timestamp the current unlock ends at, or 0 if there is none."""
+    try:
+        with open(UNLOCK_PATH) as f:
+            return int(f.read())
+    except (FileNotFoundError, ValueError):
+        return 0
+
+
+def unlock(minutes):
+    """Allow the sites for `minutes` from now. Replaces any earlier unlock."""
+    until = int(time.time()) + minutes * 60
+    write_atomically(UNLOCK_PATH, str(until))
+    return until
+
+
+def lock():
+    """End an unlock early."""
+    if os.path.exists(UNLOCK_PATH):
+        os.unlink(UNLOCK_PATH)
+
+
+def apply():
+    """Update the hosts file to match the current time. Returns True if blocked."""
     domains, start, end = load_config()
-    blocked = not in_allowed_window(datetime.now().time(), start, end)
-    block = render_block(domains) if blocked else ""
+    allowed = (
+        in_allowed_window(datetime.now().time(), start, end)
+        or time.time() < unlocked_until()
+    )
+    block = "" if allowed else render_block(domains)
 
     with open(HOSTS_PATH) as f:
         current = f.read()
@@ -96,6 +127,37 @@ def main():
     updated = replace_section(current, block)
     if updated != current:  # only touch the file when something changed
         write_atomically(HOSTS_PATH, updated)
+    return not allowed
+
+
+def minutes_arg(value):
+    minutes = int(value)
+    if not 1 <= minutes <= MAX_UNLOCK_MINUTES:
+        raise argparse.ArgumentTypeError(f"must be between 1 and {MAX_UNLOCK_MINUTES}")
+    return minutes
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Block sites outside an allowed time window.")
+    commands = parser.add_subparsers(dest="command")
+    unlock_parser = commands.add_parser("unlock", help="allow the sites for some minutes")
+    unlock_parser.add_argument("minutes", type=minutes_arg)
+    commands.add_parser("lock", help="end an unlock early")
+    args = parser.parse_args(argv)
+
+    # with no command (how the timer runs it), just apply the rules
+    try:
+        if args.command == "unlock":
+            until = unlock(args.minutes)
+            apply()
+            print(f"Unlocked until {datetime.fromtimestamp(until):%a %H:%M}.")
+        elif args.command == "lock":
+            lock()
+            print("Locked." if apply() else "Unlock ended, but the daily window is open now.")
+        else:
+            apply()
+    except PermissionError:
+        sys.exit("chessguard: permission denied, run it with sudo")
 
 
 if __name__ == "__main__":
